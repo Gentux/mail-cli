@@ -1,6 +1,7 @@
 # AGENTS.md
 
 - **Repository language**: write everything in the repository (code, comments, docs, specs, errors, commit messages) in English.
+- **Commit convention**: use Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`, `refactor:`, `test:`) with concise imperative English subjects and no trailing period.
 - **v1 protocol only**: implement JMAP (RFC 8620 / RFC 8621) exclusively. Do not add IMAP, SMTP, or related dependencies.
 - **No speculative v2 code**: do not create stubs, empty modules, enum variants, or dead code for Gmail API or `send`.
 - **Domain / protocol boundary**: never leak JMAP wire types (RFC-specific `serde` structs, `Email/*` method names, `accountId`, session URLs) into `src/lib.rs` or `src/main.rs`. Keep them strictly inside `src/backends/jmap.rs`.
