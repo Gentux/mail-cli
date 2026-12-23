@@ -140,6 +140,9 @@ fn run(cli: Cli) -> Result<()> {
             write_mailboxes(&mut out, &mailboxes, format)
         }
         Command::List(args) => {
+            if args.limit == Some(0) {
+                return Err(Error::Usage("--limit must be greater than 0".to_string()));
+            }
             let config = Config::load()?;
             let limit = resolve_limit(args.limit, config.default_limit)?;
             let backend = JmapClient::new(config);
@@ -170,6 +173,9 @@ fn run(cli: Cli) -> Result<()> {
                 return Err(Error::Usage(
                     "search requires a query or at least one filter flag".to_string(),
                 ));
+            }
+            if args.limit == Some(0) {
+                return Err(Error::Usage("--limit must be greater than 0".to_string()));
             }
             let config = Config::load()?;
             let limit = resolve_limit(args.limit, config.default_limit)?;
@@ -315,8 +321,12 @@ fn write_summaries<W: Write>(
         OutputFormat::Human => {
             for mail in emails {
                 let from = format_addresses(&mail.from);
-                writeln!(out, "{}\t{}\t{}\t{}", mail.id, mail.received_at, from, mail.subject)
-                    .map_err(|err| Error::Api(format!("failed to write stdout: {err}")))?;
+                writeln!(
+                    out,
+                    "{}\t{}\t{}\t{}",
+                    mail.id, mail.received_at, from, mail.subject
+                )
+                .map_err(|err| Error::Api(format!("failed to write stdout: {err}")))?;
             }
             Ok(())
         }
@@ -376,15 +386,13 @@ fn write_flag_result<W: Write>(
             }
             Ok(())
         }
-        OutputFormat::Human => {
-            writeln!(
-                out,
-                "updated: {}, failed: {}",
-                result.updated.len(),
-                result.failed.len()
-            )
-            .map_err(|err| Error::Api(format!("failed to write stdout: {err}")))
-        }
+        OutputFormat::Human => writeln!(
+            out,
+            "updated: {}, failed: {}",
+            result.updated.len(),
+            result.failed.len()
+        )
+        .map_err(|err| Error::Api(format!("failed to write stdout: {err}"))),
     }
 }
 

@@ -195,11 +195,8 @@ struct SetError {
 
 impl JmapClient {
     pub fn new(config: Config) -> Self {
-        let agent = Agent::new_with_config(
-            Agent::config_builder()
-                .http_status_as_error(false)
-                .build(),
-        );
+        let agent =
+            Agent::new_with_config(Agent::config_builder().http_status_as_error(false).build());
         Self {
             config,
             agent,
@@ -230,13 +227,9 @@ impl JmapClient {
             .read_json()
             .map_err(|err| Error::Api(format!("invalid JMAP session response: {err}")))?;
 
-        let account_id = raw
-            .primary_accounts
-            .get(CAP_MAIL)
-            .cloned()
-            .ok_or_else(|| {
-                Error::Api("JMAP session does not expose a primary mail account".to_string())
-            })?;
+        let account_id = raw.primary_accounts.get(CAP_MAIL).cloned().ok_or_else(|| {
+            Error::Api("JMAP session does not expose a primary mail account".to_string())
+        })?;
 
         let max_objects_in_set = raw
             .capabilities
@@ -256,7 +249,11 @@ impl JmapClient {
         Ok(session)
     }
 
-    fn call(&self, session: &Session, method_calls: Vec<(String, Value, String)>) -> Result<JmapResponse> {
+    fn call(
+        &self,
+        session: &Session,
+        method_calls: Vec<(String, Value, String)>,
+    ) -> Result<JmapResponse> {
         let request = JmapRequest {
             using: vec![CAP_CORE, CAP_MAIL],
             method_calls,
@@ -432,7 +429,10 @@ impl MailBackend for JmapClient {
         let session = self.session()?;
         let mut properties: Vec<&str> = READ_META_PROPERTIES.to_vec();
         let mut args = serde_json::Map::new();
-        args.insert("accountId".to_string(), Value::String(session.account_id.clone()));
+        args.insert(
+            "accountId".to_string(),
+            Value::String(session.account_id.clone()),
+        );
         args.insert("ids".to_string(), json!([id]));
 
         match mode {
@@ -454,7 +454,11 @@ impl MailBackend for JmapClient {
 
         let response = self.call(
             &session,
-            vec![("Email/get".to_string(), Value::Object(args), "r0".to_string())],
+            vec![(
+                "Email/get".to_string(),
+                Value::Object(args),
+                "r0".to_string(),
+            )],
         )?;
         let value = take_method_response(&response.method_responses, "r0", "Email/get")?;
         let parsed: EmailGetReadResponse = serde_json::from_value(value)
@@ -619,12 +623,15 @@ fn take_method_response(
         .ok_or_else(|| Error::Api(format!("missing JMAP response for call `{call_id}`")))?;
 
     if name == "error" {
-        let err: JmapMethodError = serde_json::from_value(args.clone()).unwrap_or(JmapMethodError {
-            error_type: "unknown".to_string(),
-            description: None,
-        });
+        let err: JmapMethodError =
+            serde_json::from_value(args.clone()).unwrap_or(JmapMethodError {
+                error_type: "unknown".to_string(),
+                description: None,
+            });
         let detail = err.description.unwrap_or(err.error_type);
-        return Err(Error::Api(format!("JMAP {expected_method} failed: {detail}")));
+        return Err(Error::Api(format!(
+            "JMAP {expected_method} failed: {detail}"
+        )));
     }
 
     if name != expected_method {
@@ -639,7 +646,10 @@ fn take_method_response(
 fn resolve_keyword_patch(action: &FlagAction) -> Result<(String, bool)> {
     let raw = action.flag.trim();
     if raw.is_empty() || raw.chars().any(char::is_whitespace) {
-        return Err(Error::Usage(format!("invalid flag name: `{}`", action.flag)));
+        return Err(Error::Usage(format!(
+            "invalid flag name: `{}`",
+            action.flag
+        )));
     }
 
     let lower = raw.to_ascii_lowercase();
@@ -969,9 +979,7 @@ mod tests {
 
     #[test]
     fn auth_failure_maps_to_exit_code_3_without_leaking_token() {
-        let server = MockServer::start(1, |_, _, _| {
-            (401, "text/plain".into(), "denied".into())
-        });
+        let server = MockServer::start(1, |_, _, _| (401, "text/plain".into(), "denied".into()));
         let client = JmapClient::new(test_config(server.session_url()));
         let err = client.mailboxes().expect_err("expected auth error");
         assert_eq!(err.exit_code(), 3);
@@ -1018,7 +1026,10 @@ mod tests {
         let recorded = server.requests();
         assert_eq!(recorded[0].target, "/jmap/session");
         assert_eq!(recorded[1].target, "/jmap/api");
-        assert_eq!(recorded[1].auth.as_deref(), Some("Bearer secret-test-token"));
+        assert_eq!(
+            recorded[1].auth.as_deref(),
+            Some("Bearer secret-test-token")
+        );
     }
 
     #[test]
@@ -1175,11 +1186,12 @@ mod tests {
         let base_url = format!("http://{}", listener.local_addr().expect("addr"));
         let base_for_thread = base_url.clone();
 
-        let handle = thread::spawn(move || {
-            for idx in 0..5 {
-                let (mut stream, _) = listener.accept().expect("accept");
-                let req = read_http_request(&mut stream);
-                let (content_type, body) = match idx {
+        let handle =
+            thread::spawn(move || {
+                for idx in 0..5 {
+                    let (mut stream, _) = listener.accept().expect("accept");
+                    let req = read_http_request(&mut stream);
+                    let (content_type, body) = match idx {
                     0 => ("application/json", session_json(&base_for_thread, 50)),
                     1 => (
                         "application/json",
@@ -1266,9 +1278,9 @@ mod tests {
                         ("message/rfc822", "Subject: Hello\r\n\r\nRaw body".to_string())
                     }
                 };
-                write_http_response(&mut stream, 200, content_type, &body);
-            }
-        });
+                    write_http_response(&mut stream, 200, content_type, &body);
+                }
+            });
 
         let client = JmapClient::new(test_config(format!("{base_url}/jmap/session")));
         let text_mail = client.read("e1", ReadMode::Text).expect("read text");
@@ -1430,7 +1442,9 @@ mod tests {
         });
 
         let client = JmapClient::new(test_config(format!("{base_url}/jmap/session")));
-        let missing = client.read("missing", ReadMode::Text).expect_err("not found");
+        let missing = client
+            .read("missing", ReadMode::Text)
+            .expect_err("not found");
         assert_eq!(missing.exit_code(), 4);
 
         let method_err = client.mailboxes().expect_err("method error");

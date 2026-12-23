@@ -1,6 +1,6 @@
 use std::fmt;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -67,7 +67,15 @@ struct FileConfig {
 impl Config {
     pub fn load() -> Result<Self> {
         let file_cfg = match Self::config_path() {
-            Some(path) if path.exists() => Self::read_file(&path)?,
+            Some(path) if path.exists() => {
+                let cfg = Self::read_file(&path)?;
+                if cfg.token.as_deref().is_some_and(|t| !t.is_empty())
+                    && let Some(warning) = Self::permission_warning(&path)
+                {
+                    eprintln!("warning: {warning}");
+                }
+                cfg
+            }
             _ => FileConfig::default(),
         };
 
@@ -75,6 +83,27 @@ impl Config {
         let env_token = std::env::var("MAIL_CLI_TOKEN").ok();
 
         Self::from_sources(env_url, env_token, file_cfg)
+    }
+
+    #[cfg(unix)]
+    fn permission_warning(path: &Path) -> Option<String> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let mode = fs::metadata(path).ok()?.permissions().mode() & 0o777;
+        if mode & 0o077 != 0 {
+            Some(format!(
+                "{} has overly permissive mode {mode:04o}; run `chmod 600 {}` to protect your token",
+                path.display(),
+                path.display()
+            ))
+        } else {
+            None
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn permission_warning(_path: &Path) -> Option<String> {
+        None
     }
 
     pub fn config_path() -> Option<PathBuf> {
@@ -95,10 +124,9 @@ impl Config {
         })
     }
 
-    fn read_file(path: &PathBuf) -> Result<FileConfig> {
-        let raw = fs::read_to_string(path).map_err(|err| {
-            Error::Config(format!("failed to read {}: {err}", path.display()))
-        })?;
+    fn read_file(path: &Path) -> Result<FileConfig> {
+        let raw = fs::read_to_string(path)
+            .map_err(|err| Error::Config(format!("failed to read {}: {err}", path.display())))?;
         toml::from_str(&raw).map_err(|_| {
             // Avoid echoing TOML contents, which may contain secrets.
             Error::Config(format!("failed to parse {}", path.display()))
@@ -254,12 +282,8 @@ mod tests {
             default_limit: Some(50),
         };
 
-        let cfg = Config::from_sources(
-            Some("https://env.example/jmap/session".into()),
-            None,
-            file,
-        )
-        .expect("config");
+        let cfg = Config::from_sources(Some("https://env.example/jmap/session".into()), None, file)
+            .expect("config");
 
         assert_eq!(cfg.url, "https://env.example/jmap/session");
         assert_eq!(cfg.token, "file-token");
@@ -274,8 +298,8 @@ mod tests {
             default_limit: None,
         };
 
-        let cfg = Config::from_sources(Some(String::new()), Some(String::new()), file)
-            .expect("config");
+        let cfg =
+            Config::from_sources(Some(String::new()), Some(String::new()), file).expect("config");
 
         assert_eq!(cfg.url, "https://file.example/jmap/session");
         assert_eq!(cfg.token, "file-token");
@@ -352,5 +376,25 @@ mod tests {
 
         assert_eq!(err.exit_code(), 3);
         assert!(!err.to_string().contains("super-secret-token"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn permission_warning_flags_group_or_world_accessible_config() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let path =
+            std::env::temp_dir().join(format!("mail-cli-perms-config-{}.toml", std::process::id()));
+        fs::write(&path, "token = \"tok\"\n").expect("write");
+
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("chmod 644");
+        let warning = Config::permission_warning(&path);
+        assert!(warning.is_some());
+        assert!(warning.unwrap().contains("chmod 600"));
+
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("chmod 600");
+        assert!(Config::permission_warning(&path).is_none());
+
+        let _ = fs::remove_file(&path);
     }
 }
