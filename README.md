@@ -66,3 +66,7 @@ cargo test
 ```
 
 All tests run offline against a local mock HTTP server using synthetic fixtures. See `SPEC.md` and `AGENTS.md` for architecture and repository rules.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT License](LICENSE-MIT) at your option.
