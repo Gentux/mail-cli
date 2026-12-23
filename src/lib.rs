@@ -78,20 +78,21 @@ impl Config {
     }
 
     pub fn config_path() -> Option<PathBuf> {
-        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
-            && !xdg.is_empty()
-        {
+        let xdg = std::env::var("XDG_CONFIG_HOME").ok();
+        let home = std::env::var("HOME").ok();
+        Self::config_path_from(xdg.as_deref(), home.as_deref())
+    }
+
+    fn config_path_from(xdg: Option<&str>, home: Option<&str>) -> Option<PathBuf> {
+        if let Some(xdg) = xdg.filter(|s| !s.is_empty()) {
             return Some(PathBuf::from(xdg).join("mail-cli").join("config.toml"));
         }
-        std::env::var("HOME")
-            .ok()
-            .filter(|h| !h.is_empty())
-            .map(|h| {
-                PathBuf::from(h)
-                    .join(".config")
-                    .join("mail-cli")
-                    .join("config.toml")
-            })
+        home.filter(|h| !h.is_empty()).map(|h| {
+            PathBuf::from(h)
+                .join(".config")
+                .join("mail-cli")
+                .join("config.toml")
+        })
     }
 
     fn read_file(path: &PathBuf) -> Result<FileConfig> {
@@ -239,4 +240,117 @@ pub trait MailBackend {
     fn search(&self, query: &SearchQuery) -> Result<Vec<MailSummary>>;
 
     fn flag(&self, action: &FlagAction, ids: &[String]) -> Result<FlagResult>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn env_overrides_file_config_field_by_field() {
+        let file = FileConfig {
+            url: Some("https://file.example/jmap/session".into()),
+            token: Some("file-token".into()),
+            default_limit: Some(50),
+        };
+
+        let cfg = Config::from_sources(
+            Some("https://env.example/jmap/session".into()),
+            None,
+            file,
+        )
+        .expect("config");
+
+        assert_eq!(cfg.url, "https://env.example/jmap/session");
+        assert_eq!(cfg.token, "file-token");
+        assert_eq!(cfg.default_limit, 50);
+    }
+
+    #[test]
+    fn empty_env_vars_fall_back_to_file_config() {
+        let file = FileConfig {
+            url: Some("https://file.example/jmap/session".into()),
+            token: Some("file-token".into()),
+            default_limit: None,
+        };
+
+        let cfg = Config::from_sources(Some(String::new()), Some(String::new()), file)
+            .expect("config");
+
+        assert_eq!(cfg.url, "https://file.example/jmap/session");
+        assert_eq!(cfg.token, "file-token");
+        assert_eq!(cfg.default_limit, DEFAULT_LIMIT);
+    }
+
+    #[test]
+    fn missing_url_or_token_returns_config_error() {
+        let no_url = Config::from_sources(None, Some("tok".into()), FileConfig::default())
+            .expect_err("missing url");
+        assert_eq!(no_url.exit_code(), 3);
+
+        let no_token = Config::from_sources(
+            Some("https://example.test/jmap/session".into()),
+            None,
+            FileConfig::default(),
+        )
+        .expect_err("missing token");
+        assert_eq!(no_token.exit_code(), 3);
+    }
+
+    #[test]
+    fn zero_default_limit_is_rejected() {
+        let file = FileConfig {
+            url: Some("https://file.example/jmap/session".into()),
+            token: Some("file-token".into()),
+            default_limit: Some(0),
+        };
+
+        let err = Config::from_sources(None, None, file).expect_err("zero limit");
+        assert_eq!(err.exit_code(), 3);
+    }
+
+    #[test]
+    fn debug_redacts_token() {
+        let cfg = Config {
+            url: "https://example.test/jmap/session".into(),
+            token: "super-secret-value".into(),
+            default_limit: DEFAULT_LIMIT,
+        };
+
+        let rendered = format!("{cfg:?}");
+        assert!(rendered.contains("<redacted>"));
+        assert!(!rendered.contains("super-secret-value"));
+    }
+
+    #[test]
+    fn config_path_prefers_xdg_over_home() {
+        assert_eq!(
+            Config::config_path_from(Some("/custom/xdg"), Some("/home/user")),
+            Some(PathBuf::from("/custom/xdg/mail-cli/config.toml"))
+        );
+        assert_eq!(
+            Config::config_path_from(Some(""), Some("/home/user")),
+            Some(PathBuf::from("/home/user/.config/mail-cli/config.toml"))
+        );
+        assert_eq!(
+            Config::config_path_from(None, Some("/home/user")),
+            Some(PathBuf::from("/home/user/.config/mail-cli/config.toml"))
+        );
+        assert_eq!(Config::config_path_from(None, None), None);
+    }
+
+    #[test]
+    fn invalid_toml_error_does_not_leak_file_contents() {
+        let path = std::env::temp_dir().join(format!(
+            "mail-cli-invalid-config-{}.toml",
+            std::process::id()
+        ));
+        fs::write(&path, "token = \"super-secret-token\"\nnot valid toml = [").expect("write");
+
+        let err = Config::read_file(&path).expect_err("expected parse error");
+        let _ = fs::remove_file(&path);
+
+        assert_eq!(err.exit_code(), 3);
+        assert!(!err.to_string().contains("super-secret-token"));
+    }
 }
